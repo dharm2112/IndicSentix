@@ -1,0 +1,18 @@
+# Python environments
+__pycache__/
+*.pyc
+.env
+venv/
+env/
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Datasets and large training artifacts
+Dataset/
+result/
+results_IndicBERT/
+
+# OS specific
+.DS_Store
+Thumbs.db
