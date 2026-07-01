@@ -16,3 +16,7 @@ results_IndicBERT/
 # OS specific
 .DS_Store
 Thumbs.db
+
+saved_models/
+*.bin
+*.safetensors
