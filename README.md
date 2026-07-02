@@ -1,43 +1,64 @@
 # IndicSentix — Indic Language Sentiment Analysis
 
-IndicSentix is a robust natural language processing (NLP) sentiment analysis system fine-tuned for Indian languages. It uses **IndicBERTv2** (a multilingual ALBERT/BERT model pre-trained on 13 Indian languages) to classify text reviews into **Positive** or **Negative** sentiments.
+IndicSentix is a robust multilingual NLP system fine-tuned for Indian language sentiment analysis. It benchmarks four transformer models — **IndicBERT v2**, **MuRIL**, **mBERT**, and **XLM-R** — on the `ai4bharat/IndicSentiment` dataset covering **13 Indian languages**.
 
-The system is trained multilingually on all 13 configurations of the `ai4bharat/IndicSentiment` dataset, achieving **93.20% accuracy** on the held-out test set across all languages.
+The fine-tuned IndicBERT v2 model achieves **93.24% accuracy** on the held-out multilingual test set.
 
 ---
 
-## 📁 Directory Structure
+## 📁 Project Structure
 
-The repository is structured following standard Machine Learning project guidelines:
-
-```text
+```
 IndicSentix/
-├── data/                       # Raw and processed datasets
-│   ├── train/                  # Validation split JSONs (156 samples/lang)
-│   └── test/                   # Test split JSONs (1000 samples/lang)
-├── notebooks/                  # Experimental Jupyter Notebooks
-│   ├── data_analysis.ipynb
-│   ├── baseline_model.ipynb
-│   ├── transformer_model.ipynb
-│   └── Week5_Multilingual_CodeMixed.ipynb
-├── reports/                    # Reports, presentations, and documentation
-│   ├── Final_Report.md
-│   └── Presentation.md
-├── saved_models/               # Serialized models and weights
-│   ├── baseline/               # Baseline TF-IDF + Logistic Regression (.pkl files)
-│   │   ├── saved_model.pkl
-│   │   └── vectorizer.pkl
-│   └── indicbert/              # Fine-tuned IndicBERT classification model
-│       ├── config.json
-│       ├── pytorch_model.bin
-│       └── tokenizer files
-├── src/                        # Source code for pipelines
+│
+├── data/
+│   ├── raw/                        # Raw dataset files (JSON)
+│   └── processed/                  # Preprocessed / tokenized data
+│
+├── notebooks/
+│   ├── data_analysis.ipynb         # EDA and dataset exploration
+│   ├── baseline_model.ipynb        # TF-IDF + Logistic Regression experiments
+│   ├── transformer_model.ipynb     # IndicBERT fine-tuning experiments
+│   └── Week5_Multilingual_CodeMixed.ipynb  # Code-mixed & multilingual analysis
+│
+├── src/
 │   ├── __init__.py
-│   ├── train_baseline.py       # Baseline training script
-│   └── train_indicbert.py      # IndicBERT fine-tuning script
-├── app.py                      # Interactive Streamlit Web App
-├── requirements.txt            # Python dependencies
-└── README.md                   # Project documentation (this file)
+│   ├── preprocessing.py            # Text cleaning and label mapping utilities
+│   ├── dataset.py                  # Dataset loading and tokenization helpers
+│   ├── utils.py                    # Metrics, inference timing, report generation
+│   ├── train_baseline.py           # Train TF-IDF + Logistic Regression baseline
+│   ├── train_indicbert.py          # Fine-tune IndicBERT v2 for sentiment
+│   └── compare_models.py           # Benchmark all 4 transformer models
+│
+├── models/
+│   ├── baseline/                   # saved_model.pkl + vectorizer.pkl
+│   ├── indicbert/                  # Fine-tuned IndicBERT v2 weights
+│   ├── muril/                      # Fine-tuned MuRIL weights
+│   ├── mbert/                      # Fine-tuned mBERT weights
+│   └── xlmr/                       # Fine-tuned XLM-R weights
+│
+├── results/
+│   ├── baseline/                   # Baseline evaluation outputs
+│   ├── indicbert/                  # IndicBERT training checkpoints & logs
+│   ├── muril/                      # MuRIL training logs
+│   ├── mbert/                      # mBERT training logs
+│   └── xlmr/                       # XLM-R training logs
+│
+├── app/
+│   └── app.py                      # Streamlit web app (IndicBERT inference)
+│
+├── reports/
+│   ├── model_comparison.md         # Full 4-model benchmark comparison table
+│   ├── model_comparison.csv        # Raw benchmark metrics (CSV)
+│   ├── Final_Report.md             # Project final report
+│   └── Presentation.md             # Slide deck outline
+│
+├── screenshots/                    # App screenshots and demo images
+│
+├── README.md
+├── requirements.txt
+├── .gitignore
+└── LICENSE
 ```
 
 ---
@@ -45,58 +66,85 @@ IndicSentix/
 ## 🚀 Getting Started
 
 ### 1. Installation
-Ensure you have Python 3.9+ and run:
+
 ```bash
 pip install -r requirements.txt
 ```
 
-### 2. Training the Models
+### 2. Train the Models
 
-*   **To train the baseline model (TF-IDF + Logistic Regression):**
-    ```bash
-    python src/train_baseline.py
-    ```
-    This script will train the baseline model using trigram TF-IDF features and save the outputs to `saved_models/baseline/`.
+**Baseline (TF-IDF + Logistic Regression):**
+```bash
+python src/train_baseline.py
+```
+Saves model to `models/baseline/`.
 
-*   **To train the multilingual IndicBERT model:**
-    ```bash
-    python src/train_indicbert.py
-    ```
-    This script will load the Hugging Face dataset for all 13 languages, tokenize the reviews, fine-tune IndicBERT, and save the final model weights/configuration to `saved_models/indicbert/`.
+**IndicBERT v2 (multilingual fine-tune):**
+```bash
+python src/train_indicbert.py
+```
+Saves model to `models/indicbert/`.
+
+**Full 4-model benchmark (IndicBERT + MuRIL + mBERT + XLM-R):**
+```bash
+python src/compare_models.py
+```
+Trains all models sequentially. Saves weights to `models/<name>/` and reports to `reports/`.
 
 ---
 
 ## 🌐 Running the Web App
 
-The Streamlit web application allows you to enter sentences in any of the 13 supported Indian languages to classify sentiment in real time.
-
-Start the app locally:
 ```bash
-streamlit run app.py
+streamlit run app/app.py
 ```
-Open [http://localhost:8501](http://localhost:8501) in your browser.
 
-> **Note:** The Streamlit app loads the fine-tuned model on **CPU** for inference. This ensures fast response times for single sentences while saving GPU VRAM.
+Open [http://localhost:8501](http://localhost:8501). Select one of 13 supported Indian languages and enter a review to get real-time sentiment prediction powered by IndicBERT v2.
+
+> **Note:** The app runs inference on CPU to preserve GPU VRAM.
 
 ---
 
-## 📊 Model Performance
+## 📊 Model Comparison Results
 
-Evaluated on the full held-out multilingual test set of 2,028 examples (across all 13 Indic languages):
+Evaluated on 2,028 held-out test samples across all 13 Indic languages:
 
-*   **Overall Test Accuracy:** **93.20%**
-*   **F1-Score (Positive Class):** **0.93**
-*   **F1-Score (Negative Class):** **0.93**
+| Model | Accuracy | F1-score (W) | Infer Time | Size |
+|---|---|---|---|---|
+| 🥇 **IndicBERT v2** | **93.24%** | **93.25%** | **10.74 ms** | ~530 MB |
+| **MuRIL** | 91.52% | 91.52% | 21.49 ms | 453 MB |
+| **XLM-R** | 90.29% | 90.29% | 15.10 ms | 530 MB |
+| **mBERT** | 81.51% | 81.51% | 20.88 ms | 339 MB |
 
-### Test Classification Report
+See [`reports/model_comparison.md`](reports/model_comparison.md) for the full analysis.
 
-```text
-              precision    recall  f1-score   support
+---
 
-    Negative       0.94      0.93      0.93      1053
-    Positive       0.92      0.94      0.93       975
+## 🧠 Architecture
 
-    accuracy                           0.93      2028
-   macro avg       0.93      0.93      0.93      2028
-weighted avg       0.93      0.93      0.93      2028
-```
+- **IndicBERT v2** (`ai4bharat/IndicBERTv2-MLM-only`) — ALBERT-based, pre-trained on 13 Indian languages
+- **MuRIL** (`google/muril-base-cased`) — BERT-based, pre-trained on 17 Indian languages including code-mixed data
+- **mBERT** (`google-bert/bert-base-multilingual-cased`) — 104-language multilingual BERT
+- **XLM-R** (`FacebookAI/xlm-roberta-base`) — RoBERTa-based, trained on CommonCrawl (100 languages)
+
+All models fine-tuned with: `lr=2e-5`, `batch=16`, `3 epochs`, `fp16`, `AdamW`
+
+---
+
+## 📋 Supported Languages
+
+| Code | Language | Code | Language |
+|---|---|---|---|
+| as | Assamese | ml | Malayalam |
+| bn | Bengali | mr | Marathi |
+| bd | Bodo | or | Odia |
+| gu | Gujarati | pa | Punjabi |
+| hi | Hindi | ta | Tamil |
+| kn | Kannada | te | Telugu |
+| ur | Urdu | | |
+
+---
+
+## 📄 License
+
+[MIT License](LICENSE)

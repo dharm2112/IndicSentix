@@ -1,7 +1,7 @@
 """
 Train and save IndicBERT model for Indic Sentiment Analysis.
 Mirrors the logic from transformer_model.ipynb — Task 22.
-Saves the fine-tuned model to Best_IndicBERT_Model/
+Saves the fine-tuned model to models/indicbert/
 """
 
 import numpy as np
@@ -100,7 +100,7 @@ test_dataset = Dataset.from_pandas(test_df)
 # 3. Fine-tune IndicBERT
 # -----------------------------------------------
 MODEL_NAME = "ai4bharat/IndicBERTv2-MLM-only"
-SAVE_DIR = "saved_models/indicbert"
+SAVE_DIR   = "models/indicbert"
 
 print(f"\nLoading tokenizer and model: {MODEL_NAME}")
 tokenizer = AutoTokenizer.from_pretrained(MODEL_NAME)
@@ -130,7 +130,7 @@ def compute_metrics(pred):
 model.gradient_checkpointing_enable()
 
 training_args = TrainingArguments(
-    output_dir="saved_models/results_IndicBERT",
+    output_dir="results/indicbert",
     learning_rate=2e-5,
     per_device_train_batch_size=16,      # larger batch size for faster GPU training
     per_device_eval_batch_size=16,

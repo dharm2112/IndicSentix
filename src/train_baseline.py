@@ -8,8 +8,8 @@ from sklearn.model_selection import train_test_split
 from sklearn.metrics import accuracy_score
 
 print("Loading dataset...")
-# Load all json files from data/train
-path = 'data/train/*.json'
+# Load all json files from data/raw
+path = 'data/raw/*.json'
 files = glob.glob(path)
 
 dfs = []
@@ -67,8 +67,8 @@ acc = accuracy_score(y_test, y_pred)
 print(f"Model Accuracy on Test Set: {acc:.4f}")
 
 print("Saving model and vectorizer...")
-os.makedirs('saved_models/baseline', exist_ok=True)
-pickle.dump(lr_model, open('saved_models/baseline/saved_model.pkl', 'wb'))
-pickle.dump(tfidf_improved, open('saved_models/baseline/vectorizer.pkl', 'wb'))
+os.makedirs('models/baseline', exist_ok=True)
+pickle.dump(lr_model, open('models/baseline/saved_model.pkl', 'wb'))
+pickle.dump(tfidf_improved, open('models/baseline/vectorizer.pkl', 'wb'))
 
-print("Done! Model saved to saved_models/baseline/ folder.")
+print("Done! Model saved to models/baseline/ folder.")

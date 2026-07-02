@@ -11,7 +11,7 @@ st.set_page_config(
     layout="centered"
 )
 
-MODEL_DIR = "saved_models/indicbert"
+MODEL_DIR = "models/indicbert"
 LABEL_MAP = {0: "Negative", 1: "Positive"}
 MAX_LENGTH = 64
 

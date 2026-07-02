@@ -1,0 +1,5 @@
+Model,HuggingFace ID,Accuracy,Precision (W),Recall (W),F1-score (W),Training Time (s),Inference Time (ms),Model Size (MB)
+IndicBERT v2,ai4bharat/IndicBERTv2-MLM-only,0.9324,0.9326,0.9324,0.9325,pre-trained,10.74,1060.7
+MuRIL,google/muril-base-cased,0.9152,0.9153,0.9152,0.9152,590.9,21.49,453.1
+mBERT,google-bert/bert-base-multilingual-cased,0.8151,0.8165,0.8151,0.8151,553.7,20.88,339.3
+XLM-R,FacebookAI/xlm-roberta-base,0.9029,0.9031,0.9029,0.9029,638.4,15.1,530.4
