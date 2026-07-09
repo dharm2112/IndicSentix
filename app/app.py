@@ -4,18 +4,147 @@ import re
 import os
 from transformers import AutoTokenizer, AutoModelForSequenceClassification
 
-# Set up page configurations
 st.set_page_config(
-    page_title="Indic Language Sentiment Analysis", 
-    page_icon="🌐",
+    page_title="IndicSentix - Indic Sentiment Analysis",
+    page_icon="",
     layout="centered"
 )
 
-MODEL_DIR = "models/indicbert"
-LABEL_MAP = {0: "Negative", 1: "Positive"}
+# ── Constants ──────────────────────────────────────────────────────────────────
+MODEL_DIR  = "models/indicbert"
+LABEL_MAP  = {0: "Negative", 1: "Positive"}
 MAX_LENGTH = 64
 
-# Load IndicBERT Model and Tokenizer
+# ── CSS ────────────────────────────────────────────────────────────────────────
+st.markdown("""
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap');
+
+html, body, [class*="css"] {
+    font-family: 'Inter', sans-serif;
+}
+
+/* Remove default padding */
+.block-container { padding-top: 2rem; padding-bottom: 2rem; }
+
+/* Title */
+.app-title {
+    font-size: 2rem;
+    font-weight: 700;
+    color: #f1f5f9;
+    margin-bottom: 4px;
+}
+.app-sub {
+    font-size: 0.9rem;
+    color: #64748b;
+    margin-bottom: 2rem;
+}
+
+/* Section label */
+.sec-label {
+    font-size: 0.75rem;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    color: #475569;
+    text-transform: uppercase;
+    margin-bottom: 6px;
+    margin-top: 20px;
+}
+
+/* Result cards */
+.result-box {
+    border-radius: 10px;
+    padding: 18px 22px;
+    margin-top: 16px;
+}
+.result-positive {
+    background: rgba(16, 185, 129, 0.08);
+    border: 1px solid rgba(16, 185, 129, 0.35);
+    border-left: 5px solid #10b981;
+}
+.result-negative {
+    background: rgba(239, 68, 68, 0.08);
+    border: 1px solid rgba(239, 68, 68, 0.3);
+    border-left: 5px solid #ef4444;
+}
+.result-neutral {
+    background: rgba(251, 191, 36, 0.06);
+    border: 1px solid rgba(251, 191, 36, 0.3);
+    border-left: 5px solid #f59e0b;
+}
+.result-label {
+    font-size: 1.3rem;
+    font-weight: 700;
+    color: #f1f5f9;
+    margin: 0 0 6px 0;
+}
+.result-desc {
+    font-size: 0.88rem;
+    color: #94a3b8;
+    margin: 0;
+}
+
+/* Probability bar */
+.prob-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin: 6px 0;
+}
+.prob-name {
+    font-size: 0.83rem;
+    color: #94a3b8;
+    width: 68px;
+    flex-shrink: 0;
+}
+.prob-track {
+    flex: 1;
+    background: rgba(255,255,255,0.07);
+    border-radius: 6px;
+    height: 8px;
+    overflow: hidden;
+}
+.prob-fill-pos {
+    background: #10b981;
+    height: 100%;
+    border-radius: 6px;
+}
+.prob-fill-neg {
+    background: #ef4444;
+    height: 100%;
+    border-radius: 6px;
+}
+.prob-val {
+    font-size: 0.83rem;
+    font-weight: 600;
+    color: #cbd5e1;
+    width: 42px;
+    text-align: right;
+    flex-shrink: 0;
+}
+
+/* Analyze button */
+div.stButton > button {
+    background: #4f46e5;
+    color: white !important;
+    font-weight: 600;
+    border: none;
+    border-radius: 8px;
+    padding: 10px 28px;
+    font-size: 0.95rem;
+    width: 100%;
+    transition: background 0.2s;
+}
+div.stButton > button:hover {
+    background: #4338ca;
+}
+
+/* Divider */
+hr { border-color: rgba(255,255,255,0.07); margin: 1.5rem 0; }
+</style>
+""", unsafe_allow_html=True)
+
+# ── Model Loading ──────────────────────────────────────────────────────────────
 @st.cache_resource
 def load_model():
     if not os.path.exists(MODEL_DIR):
@@ -23,233 +152,305 @@ def load_model():
     tokenizer = AutoTokenizer.from_pretrained(MODEL_DIR)
     model = AutoModelForSequenceClassification.from_pretrained(MODEL_DIR)
     model.eval()
-    # Load on CPU for inference to save GPU memory for training/other processes
-    device = torch.device("cpu")
-    model.to(device)
+    model.to(torch.device("cpu"))
     return tokenizer, model
 
 tokenizer, model = load_model()
 
 if model is None:
     st.error(
-        f"❌ IndicBERT model not found at `{MODEL_DIR}/`.\n\n"
-        "Please run `python src/train_indicbert.py` first to train and save the model."
+        f"Model not found at `{MODEL_DIR}/`. "
+        "Run `python src/train_indicbert.py` first to train and save the model."
     )
     st.stop()
 
 device = next(model.parameters()).device
 
-# Text Cleaning Function
-def clean_text(text):
-    # Keep punctuation and normalize whitespace as IndicBERT tokenizer handles punctuation
-    text = re.sub(r'\s+', ' ', text).strip()
-    return text
+# ── Helpers ────────────────────────────────────────────────────────────────────
+def clean_text(text: str) -> str:
+    return re.sub(r"\s+", " ", text).strip()
 
-def predict_sentiment(text):
+def predict(text: str):
     inputs = tokenizer(
         text,
         return_tensors="pt",
         padding="max_length",
         truncation=True,
-        max_length=MAX_LENGTH
+        max_length=MAX_LENGTH,
     )
     inputs = {k: v.to(device) for k, v in inputs.items()}
     with torch.no_grad():
         outputs = model(**inputs)
-    logits = outputs.logits
-    probs = torch.softmax(logits, dim=-1)[0].cpu().tolist()
-    pred_id = int(torch.argmax(logits, dim=-1).item())
+    probs   = torch.softmax(outputs.logits, dim=-1)[0].cpu().tolist()
+    pred_id = int(torch.argmax(outputs.logits, dim=-1).item())
     return LABEL_MAP[pred_id], probs
 
-# -----------------------------------------------
-# Custom Premium Styling (CSS injection)
-# -----------------------------------------------
-st.markdown("""
-<style>
-@import url('https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600;700&family=Inter:wght@300;400;500;600&display=swap');
-
-/* Apply modern typography globally */
-html, body, [class*="css"], [class*="st-"] {
-    font-family: 'Outfit', 'Inter', sans-serif;
+# ── Demo Examples ──────────────────────────────────────────────────────────────
+# Format: (label, expected, text)
+# expected = "Positive" | "Negative" | "Uncertain"  — honest labels, some will fail
+DEMO_EXAMPLES = {
+    "Hindi": [
+        ("Positive — short, clear",          "Positive",
+         "यह फिल्म सच में बहुत शानदार थी। निर्देशक ने कहानी को बेहद खूबसूरती से पेश किया।"),
+        ("Negative — short, clear",          "Negative",
+         "यह रेस्तरां बेहद निराशाजनक था। खाना ठंडा और बेस्वाद था, सेवा बहुत धीमी थी।"),
+        ("Positive — long review",           "Positive",
+         "इस होटल में हमारा अनुभव वाकई अविस्मरणीय था। कमरे साफ और आरामदायक थे, स्टाफ बेहद विनम्र और मददगार था। "
+         "खाना बेहतरीन था और सभी सुविधाएं उच्च स्तर की थीं। हम अगली बार भी यहीं रुकेंगे और सभी दोस्तों को सुझाएंगे।"),
+        ("Negative — long complaint",        "Negative",
+         "इस उत्पाद को खरीदना मेरी सबसे बड़ी गलती थी। पैकेजिंग टूटी हुई थी, प्रोडक्ट की क्वालिटी बेहद खराब थी। "
+         "कस्टमर केयर ने कोई जवाब नहीं दिया। तीन हफ्ते बाद भी रिफंड नहीं मिला। किसी को भी यह नहीं खरीदना चाहिए।"),
+        ("Mixed — model may be uncertain",   "Uncertain",
+         "फिल्म की कहानी और संगीत तो अच्छा था लेकिन अभिनय बेहद कमजोर था। कुछ दृश्य प्रभावशाली थे पर अंत निराशाजनक।"),
+    ],
+    "Bengali": [
+        ("Positive — clear",                 "Positive",
+         "এই সিনেমাটি সত্যিই অসাধারণ ছিল। পরিচালক অত্যন্ত দক্ষতার সাথে গল্পটি উপস্থাপন করেছেন।"),
+        ("Negative — clear",                 "Negative",
+         "এই পণ্যটি একদম নিম্নমানের। মাত্র তিন দিনেই নষ্ট হয়ে গেছে। কেউ সাহায্য করতে রাজি হয়নি।"),
+        ("Negative — long",                  "Negative",
+         "এই রেস্তোরাঁয় খাবার ছিল ঠান্ডা এবং স্বাদহীন। পরিষেবা অত্যন্ত ধীর ছিল এবং কর্মীরা অভদ্র ছিল। "
+         "দাম অত্যন্ত বেশি ছিল অথচ মান একেবারেই ছিল না। আমি আর কখনো এখানে আসব না।"),
+        ("Mixed — model may fail",           "Uncertain",
+         "খাবার ভালো ছিল কিন্তু পরিষেবা খুব খারাপ ছিল। পরিবেশটা সুন্দর হলেও দাম অনেক বেশি।"),
+    ],
+    "Tamil": [
+        ("Positive — clear",                 "Positive",
+         "இந்த திரைப்படம் மிகவும் அற்புதமாக இருந்தது. இயக்குனர் கதையை மிகவும் திறமையாக சொல்லியிருக்கிறார்."),
+        ("Negative — clear",                 "Negative",
+         "இந்த உணவகம் மிகவும் ஏமாற்றமளித்தது. உணவு குளிர்ச்சியாகவும் சுவையற்றதாகவும் இருந்தது."),
+        ("Negative — long",                  "Negative",
+         "இந்த தயாரிப்பை வாங்கியது மிகவும் தவறான முடிவு. தரம் மிகவும் மோசமாக இருந்தது, "
+         "வாடிக்கையாளர் சேவை எந்த பதிலும் தரவில்லை. பணத்தை வீணடித்தது போல் உணர்கிறேன்."),
+        ("Mixed — borderline",               "Uncertain",
+         "படம் நடுவரை நன்றாக இருந்தது ஆனால் இறுதியில் கதை வலிமை இழந்தது. சில காட்சிகள் நல்லது."),
+    ],
+    "Telugu": [
+        ("Positive — clear",                 "Positive",
+         "ఈ సినిమా నిజంగా అద్భుతంగా ఉంది. దర్శకుడు కథను చాలా నైపుణ్యంగా చెప్పాడు."),
+        ("Negative — clear",                 "Negative",
+         "ఈ ఉత్పత్తి చాలా నాసిరకంగా ఉంది. కేవలం రెండు రోజుల్లోనే పాడైపోయింది. డబ్బు వృథా అయింది."),
+        ("Positive — long",                  "Positive",
+         "ఈ హోటల్లో మా అనుభవం చాలా అద్భుతంగా ఉంది. గదులు చాలా శుభ్రంగా మరియు సౌకర్యంగా ఉన్నాయి. "
+         "సిబ్బంది చాలా మర్యాదగా మరియు సహాయకారిగా ఉన్నారు. మళ్ళీ తప్పకుండా వస్తాం."),
+        ("Mixed — may fail",                 "Uncertain",
+         "సినిమా కథ బాగుంది కానీ నటన పెద్దగా బాగోలేదు. సంగీతం మాత్రం చాలా బాగుంది."),
+    ],
+    "Gujarati": [
+        ("Positive — clear",                 "Positive",
+         "આ ફિલ્મ ખરેખર અદ્ભુત હતી. દિગ્દર્શકે વાર્તાને ખૂબ કુશળતાથી રજૂ કરી."),
+        ("Negative — clear",                 "Negative",
+         "આ રેસ્તોરાં ખૂબ નિરાશાજનક હતું. ખોરાક ઠંડો અને સ્વાદહીન હતો, સેવા ખૂબ ધીમી હતી."),
+        ("Negative — long complaint",        "Negative",
+         "આ ઉત્પાદન ખરીદવું ભૂલ હતી. ગુણવત્તા ઘણી ખરાબ છે, ત્રણ દિવસ પછી ખરાબ થઈ ગઈ. "
+         "કસ્ટમર સર્વિસ કોઈ જવાબ નહોતો. પૈસા બરબાદ. ક્યારેય ફરી ખરીદું નહીં."),
+    ],
+    "Marathi": [
+        ("Positive — clear",                 "Positive",
+         "हा चित्रपट खरोखरच अप्रतिम होता. दिग्दर्शकाने कथा अतिशय कुशलतेने मांडली आहे."),
+        ("Negative — clear",                 "Negative",
+         "हे उत्पादन घेणे चुकीचे होते. दर्जा खूपच वाईट आहे, ग्राहक सेवा उत्तरच देत नाही."),
+        ("Mixed — uncertain",                "Uncertain",
+         "चित्रपटाची कथा चांगली होती पण अभिनय जास्त प्रभावी नव्हता. संगीत मात्र उत्तम होते."),
+    ],
+    "Kannada": [
+        ("Positive — clear",                 "Positive",
+         "ಈ ಚಲನಚಿತ್ರ ನಿಜವಾಗಿಯೂ ಅದ್ಭುತವಾಗಿದೆ. ನಿರ್ದೇಶಕರು ಕಥೆಯನ್ನು ಬಹಳ ಚಾಣಾಕ್ಷತನದಿಂದ ನಿರೂಪಿಸಿದ್ದಾರೆ."),
+        ("Negative — clear",                 "Negative",
+         "ಈ ಉತ್ಪನ್ನ ತುಂಬಾ ಕಳಪೆ ಗುಣಮಟ್ಟದ್ದಾಗಿದೆ. ಮೂರು ದಿನದಲ್ಲಿ ಹಾಳಾಯಿತು. ಹಣ ವ್ಯರ್ಥವಾಯಿತು."),
+    ],
+    "Malayalam": [
+        ("Positive — clear",                 "Positive",
+         "ഈ സിനിമ ശരിക്കും അദ്ഭുതകരമായിരുന്നു. സംവിധായകൻ കഥ വളരെ മനോഹരമായി അവതരിപ്പിച്ചു."),
+        ("Negative — clear",                 "Negative",
+         "ഈ ഉൽപ്പന്നം വളരെ മോശമായ നിലവാരമുള്ളതാണ്. മൂന്ന് ദിവസത്തിനുള്ളിൽ കേടായി. പണം നഷ്ടമായി."),
+    ],
+    "Punjabi": [
+        ("Positive — clear",                 "Positive",
+         "ਇਹ ਫ਼ਿਲਮ ਸੱਚਮੁੱਚ ਬਹੁਤ ਸ਼ਾਨਦਾਰ ਸੀ। ਨਿਰਦੇਸ਼ਕ ਨੇ ਕਹਾਣੀ ਨੂੰ ਬਹੁਤ ਖੂਬਸੂਰਤੀ ਨਾਲ ਪੇਸ਼ ਕੀਤਾ।"),
+        ("Negative — clear",                 "Negative",
+         "ਇਹ ਉਤਪਾਦ ਬਹੁਤ ਮਾੜੀ ਕੁਆਲਿਟੀ ਦਾ ਹੈ। ਤਿੰਨ ਦਿਨਾਂ ਵਿੱਚ ਖਰਾਬ ਹੋ ਗਿਆ। ਪੈਸਾ ਬਰਬਾਦ ਹੋਇਆ।"),
+    ],
+    "Urdu": [
+        ("Positive — clear",                 "Positive",
+         "یہ فلم واقعی شاندار تھی۔ ہدایتکار نے کہانی کو بہت خوبصورتی سے پیش کیا ہے۔"),
+        ("Negative — clear",                 "Negative",
+         "یہ مصنوع بالکل ناقص تھا، صرف دو دن میں خراب ہو گیا۔ کسٹمر سروس بہت بری تھی۔"),
+    ],
+    "Odia": [
+        ("Positive — clear",                 "Positive",
+         "ଏହି ଚଳଚ୍ଚିତ୍ରଟି ସତ୍ୟରେ ଅଦ୍ଭୁତ ଥିଲା। ନିର୍ଦ୍ଦେଶକ ଗଳ୍ପଟି ଅତ୍ୟନ୍ତ ଦକ୍ଷତାର ସହ ଉପସ୍ଥାପନ କରିଛନ୍ତି।"),
+        ("Negative — clear",                 "Negative",
+         "ଏହି ଉତ୍ପାଦ ବହୁତ ଖରାପ ଗୁଣବତ୍ତାର। ତିନି ଦିନ ପରେ ନଷ୍ଟ ହୋଇଗଲା। ଟଙ୍କା ନଷ୍ଟ ହେଲା।"),
+    ],
+    "Assamese": [
+        ("Positive — clear",                 "Positive",
+         "এই ছবিখন সঁচাকৈয়ে অসাধাৰণ আছিল। পৰিচালকে কাহিনীটো অত্যন্ত দক্ষতাৰে উপস্থাপন কৰিছে।"),
+        ("Negative — clear",                 "Negative",
+         "এই সামগ্ৰীটো অতি নিম্নমানৰ। মাত্ৰ তিনিদিনতে নষ্ট হৈ গ'ল। গ্ৰাহক সেৱাই কোনো উত্তৰ নিদিলে।"),
+    ],
+    "Code-Mixed (Hindi + English)": [
+        ("Positive — code-mixed",            "Positive",
+         "Yaar, yeh movie bohot amazing thi! Direction was top-notch aur acting ne dil jeet liya. "
+         "Sach mein, aisa masterpiece pehle kabhi nahi dekha. Highly recommended!"),
+        ("Negative — code-mixed",            "Negative",
+         "Bhai yeh product bilkul bakwaas hai. Quality itni kharab ki sirf 2 din mein toot gayi. "
+         "Customer service ne koi response nahi diya. Total waste of money, kabhi mat khareedna."),
+        ("Long mixed — may be uncertain",    "Uncertain",
+         "Yaar movie ka first half bahut acha tha, story engaging thi aur characters relatable the. "
+         "But second half mein direction weak ho gayi aur climax disappointing tha. "
+         "Overall theek-thaak film hai, ek baar dekh sakte ho lekin masterpiece nahi hai. "
+         "Soundtrack though was really good, songs are still stuck in my head."),
+    ],
+    "Code-Mixed (Tamil + English)": [
+        ("Negative — code-mixed",            "Negative",
+         "Ippo vandha product romba worst quality, delivery also late aagudhu. "
+         "Customer service-um respond pannala, total waste of money."),
+        ("Positive — code-mixed",            "Positive",
+         "Anna, this movie was super la! Kadhai romba nalla irundhuchu and acting was brilliant. "
+         "Director made a really good job, paakave theriyudhu effort. Must watch for everyone!"),
+        ("Mixed — model may fail",           "Uncertain",
+         "Film la story was okay okay but visuals were stunning. "
+         "Nadipu slightly weak but background score was fantastic. "
+         "Mixed feelings la irukken, half good half not so good."),
+    ],
 }
 
-/* Gradient Title */
-.main-title {
-    font-size: 2.8rem;
-    font-weight: 700;
-    background: linear-gradient(135deg, #3b82f6 0%, #8b5cf6 50%, #ec4899 100%);
-    -webkit-background-clip: text;
-    -webkit-text-fill-color: transparent;
-    text-align: center;
-    margin-bottom: 0px;
-    padding-top: 10px;
-}
+LANGUAGES = list(DEMO_EXAMPLES.keys())
 
-.subtitle {
-    font-size: 1.1rem;
-    text-align: center;
-    color: #8a8d9b;
-    margin-bottom: 25px;
-    font-weight: 400;
-}
-
-/* Glassmorphism panels */
-.premium-card {
-    background: rgba(255, 255, 255, 0.02);
-    border: 1px solid rgba(255, 255, 255, 0.08);
-    border-radius: 12px;
-    padding: 20px;
-    margin-bottom: 25px;
-    box-shadow: 0 4px 30px rgba(0, 0, 0, 0.1);
-    backdrop-filter: blur(5px);
-    -webkit-backdrop-filter: blur(5px);
-}
-
-.result-card {
-    padding: 22px;
-    border-radius: 12px;
-    margin-top: 15px;
-    margin-bottom: 25px;
-}
-
-.positive-card {
-    background: rgba(16, 185, 129, 0.06);
-    border: 1px solid rgba(16, 185, 129, 0.3);
-    border-left: 6px solid #10b981;
-}
-
-.negative-card {
-    background: rgba(239, 68, 68, 0.06);
-    border: 1px solid rgba(239, 68, 68, 0.3);
-    border-left: 6px solid #ef4444;
-}
-
-/* Button style modifications */
-div.stButton > button {
-    background: linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%);
-    color: white !important;
-    font-weight: 600;
-    border: none;
-    border-radius: 8px;
-    padding: 10px 20px;
-    font-size: 1rem;
-    transition: all 0.3s ease;
-    box-shadow: 0 4px 15px rgba(124, 58, 237, 0.3);
-}
-
-div.stButton > button:hover {
-    transform: translateY(-2px);
-    box-shadow: 0 6px 20px rgba(124, 58, 237, 0.4);
-    background: linear-gradient(135deg, #4338ca 0%, #6d28d9 100%);
-}
-
-div.stButton > button:active {
-    transform: translateY(1px);
-}
-
-/* Progress bar container customization */
-.prog-container {
-    margin-bottom: 18px;
-}
-
-.prog-label {
-    display: flex;
-    justify-content: space-between;
-    margin-bottom: 6px;
-    font-size: 0.95rem;
-    font-weight: 500;
-}
-
-.prog-bg {
-    background-color: rgba(255, 255, 255, 0.07);
-    border-radius: 10px;
-    height: 12px;
-    overflow: hidden;
-}
-
-.prog-fill-pos {
-    background: linear-gradient(90deg, #10b981 0%, #059669 100%);
-    height: 100%;
-}
-
-.prog-fill-neg {
-    background: linear-gradient(90deg, #ef4444 0%, #dc2626 100%);
-    height: 100%;
-}
-</style>
-""", unsafe_allow_html=True)
-
-# Title Header
-st.markdown('<div class="main-title">🌐 Indic Language Sentiment Analysis</div>', unsafe_allow_html=True)
-st.markdown('<div class="subtitle">Powered by <b>IndicBERT</b> (ai4bharat/IndicBERTv2-MLM-only) — fine-tuned for Indic sentiment classification.</div>', unsafe_allow_html=True)
+# ── UI ─────────────────────────────────────────────────────────────────────────
+st.markdown('<div class="app-title">Indic Sentiment Analysis</div>', unsafe_allow_html=True)
+st.markdown(
+    '<div class="app-sub">Powered by IndicBERT v2 fine-tuned on ai4bharat/IndicSentiment '
+    '(13 Indic languages)</div>',
+    unsafe_allow_html=True,
+)
 
 st.divider()
 
-# Main Input Section
-languages = [
-    "Assamese (as)", "Bengali (bn)", "Bodo (bd)", "Gujarati (gu)",
-    "Hindi (hi)", "Kannada (kn)", "Malayalam (ml)", "Marathi (mr)",
-    "Odia (or)", "Punjabi (pa)", "Tamil (ta)", "Telugu (te)", "Urdu (ur)"
-]
+# Step 1 — Language
+st.markdown('<div class="sec-label">Step 1 — Select language</div>', unsafe_allow_html=True)
+selected_lang = st.selectbox(
+    "Language",
+    LANGUAGES,
+    label_visibility="collapsed",
+)
 
-selected_language = st.selectbox("🗣️ Select Language", languages)
-user_text = st.text_area("✍️ Enter text here:", height=150, placeholder="Type a review or sentence in the selected language...")
+# Step 2 — Demo example
+st.markdown('<div class="sec-label">Step 2 — Pick a demo example (optional)</div>', unsafe_allow_html=True)
 
-if st.button("🔍 Predict Sentiment", use_container_width=True):
-    if not user_text.strip():
-        st.warning("Please enter some text to analyze.")
+examples_for_lang = DEMO_EXAMPLES[selected_lang]
+demo_options      = ["None (type your own)"] + [label for label, expected, text in examples_for_lang]
+
+selected_demo = st.selectbox(
+    "Demo example",
+    demo_options,
+    label_visibility="collapsed",
+)
+
+# Resolve demo text
+demo_text    = ""
+demo_expected = None
+if selected_demo != "None (type your own)":
+    for label, expected, text in examples_for_lang:
+        if label == selected_demo:
+            demo_text     = text
+            demo_expected = expected
+            break
+
+# Show expected label hint for demo
+if demo_expected:
+    if demo_expected == "Positive":
+        st.caption("Expected: Positive sentiment")
+    elif demo_expected == "Negative":
+        st.caption("Expected: Negative sentiment")
     else:
-        # 1. Clean text
+        st.caption("Expected: Uncertain — the model may not classify this clearly")
+
+# Step 3 — Text input
+st.markdown('<div class="sec-label">Step 3 — Enter or edit text</div>', unsafe_allow_html=True)
+user_text = st.text_area(
+    "Text input",
+    value=demo_text,
+    height=140,
+    placeholder="Type a sentence or review in the selected language...",
+    label_visibility="collapsed",
+)
+
+# Step 4 — Analyze
+st.markdown('<div class="sec-label">Step 4 — Analyze</div>', unsafe_allow_html=True)
+analyze_btn = st.button("Analyze Sentiment", use_container_width=True)
+
+# ── Prediction ─────────────────────────────────────────────────────────────────
+if analyze_btn:
+    if not user_text.strip():
+        st.warning("Please enter some text before analyzing.")
+    else:
         cleaned = clean_text(user_text)
-        
-        st.markdown('<div class="premium-card">', unsafe_allow_html=True)
-        st.write("🧹 **Cleaned Text:**")
-        st.info(cleaned if cleaned else "⚠️ No valid text remaining after cleaning.")
-        st.markdown('</div>', unsafe_allow_html=True)
 
-        if cleaned:
-            # 2. Predict
-            with st.spinner("Analyzing sentiment..."):
-                sentiment, probs = predict_sentiment(cleaned)
-                neg_prob, pos_prob = probs[0], probs[1]
-                confidence = pos_prob if sentiment == "Positive" else neg_prob
+        with st.spinner("Running inference..."):
+            raw_label, probs = predict(cleaned)
+            neg_prob, pos_prob = probs[0], probs[1]
 
-            # 3. Display Custom Premium Results Card
-            card_class = "positive-card" if sentiment == "Positive" else "negative-card"
-            emoji = "✅" if sentiment == "Positive" else "❌"
-            
-            st.markdown(f"""
-            <div class="result-card {card_class}">
-                <h3 style="margin-top:0; font-size: 1.5rem; font-weight:700;">{emoji} Predicted Sentiment: {sentiment}</h3>
-                <p style="margin-bottom:0; font-size: 1.05rem;">The text expresses a <b>{sentiment.lower()}</b> sentiment with a confidence score of <b>{confidence:.2%}</b>.</p>
-            </div>
-            """, unsafe_allow_html=True)
+        # Neutral detection
+        NEUTRAL_THRESHOLD = 0.15
+        gap = abs(pos_prob - neg_prob)
+        if gap < NEUTRAL_THRESHOLD:
+            label      = "Neutral"
+            card_cls   = "result-neutral"
+            desc       = f"The model is uncertain between Positive ({pos_prob:.1%}) and Negative ({neg_prob:.1%})."
+        elif pos_prob > neg_prob:
+            label    = "Positive"
+            card_cls = "result-positive"
+            desc     = f"Positive with {pos_prob:.1%} confidence."
+        else:
+            label    = "Negative"
+            card_cls = "result-negative"
+            desc     = f"Negative with {neg_prob:.1%} confidence."
 
-            # Custom styled probability bars
-            st.subheader("📈 Probability Distribution")
-            
-            # Positive Bar
-            st.markdown(f"""
-            <div class="prog-container">
-                <div class="prog-label">
-                    <span>😊 Positive Sentiment</span>
-                    <span><b>{pos_prob:.2%}</b></span>
+        # Result card
+        st.markdown(
+            f'<div class="result-box {card_cls}">'
+            f'<p class="result-label">{label}</p>'
+            f'<p class="result-desc">{desc}</p>'
+            f'</div>',
+            unsafe_allow_html=True,
+        )
+
+        # Probability bars
+        st.markdown("**Probability breakdown**")
+        st.markdown(
+            f"""
+            <div class="prob-row">
+                <span class="prob-name">Positive</span>
+                <div class="prob-track">
+                    <div class="prob-fill-pos" style="width:{pos_prob*100:.1f}%"></div>
                 </div>
-                <div class="prog-bg">
-                    <div class="prog-fill-pos" style="width: {pos_prob*100}%;"></div>
-                </div>
+                <span class="prob-val">{pos_prob:.1%}</span>
             </div>
-            """, unsafe_allow_html=True)
-            
-            # Negative Bar
-            st.markdown(f"""
-            <div class="prog-container">
-                <div class="prog-label">
-                    <span>😞 Negative Sentiment</span>
-                    <span><b>{neg_prob:.2%}</b></span>
+            <div class="prob-row">
+                <span class="prob-name">Negative</span>
+                <div class="prob-track">
+                    <div class="prob-fill-neg" style="width:{neg_prob*100:.1f}%"></div>
                 </div>
-                <div class="prog-bg">
-                    <div class="prog-fill-neg" style="width: {neg_prob*100}%;"></div>
-                </div>
+                <span class="prob-val">{neg_prob:.1%}</span>
             </div>
-            """, unsafe_allow_html=True)
+            """,
+            unsafe_allow_html=True,
+        )
+
+        # Show cleaned text in an expander (not cluttering the main view)
+        with st.expander("Cleaned input text"):
+            st.text(cleaned)
+
+        # Show expected vs predicted for demo examples
+        if demo_expected and demo_expected != "Uncertain":
+            st.divider()
+            matched = (label == demo_expected)
+            if matched:
+                st.success(f"Model prediction matches expected label: {demo_expected}")
+            else:
+                st.error(
+                    f"Prediction: {label} | Expected: {demo_expected}  "
+                    f"— This is a known difficult case for the model."
+                )
