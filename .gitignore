@@ -1,22 +1,48 @@
-# Python environments
+# ── Python ────────────────────────────────────────────────────────────────────
 __pycache__/
 *.pyc
-.env
+*.pyo
+*.pyd
+.Python
+
+# ── Virtual environments ───────────────────────────────────────────────────────
 venv/
 env/
+.venv/
 
-# Jupyter
+# ── Environment variables ──────────────────────────────────────────────────────
+.env
+.env.*
+
+# ── Jupyter ────────────────────────────────────────────────────────────────────
 .ipynb_checkpoints/
 
-# Datasets and large training artifacts
-Dataset/
-result/
-results_IndicBERT/
+# ── Testing ────────────────────────────────────────────────────────────────────
+.pytest_cache/
+.coverage
+htmlcov/
 
-# OS specific
+# ── Raw dataset files (large JSON files downloaded from HuggingFace) ───────────
+data/raw/*
+!data/raw/.gitkeep
+
+# ── Trained model weights (large binary files) ────────────────────────────────
+# Only scoped to models/ and results/ — avoids blocking other file types globally
+models/*/*
+!models/*/.gitkeep
+results/*/*
+!results/*/.gitkeep
+
+# ── Logs ──────────────────────────────────────────────────────────────────────
+*.log
+wandb/
+runs/
+lightning_logs/
+
+# ── Generated reports (re-created by compare_models.py) ───────────────────────
+reports/model_comparison.csv
+reports/model_comparison.md
+
+# ── OS specific ───────────────────────────────────────────────────────────────
 .DS_Store
-Thumbs.db
-
-saved_models/
-*.bin
-*.safetensors
+Thumbs.db
