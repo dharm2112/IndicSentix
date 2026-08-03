@@ -1,8 +1,21 @@
-import streamlit as st
-import torch
+"""
+app.py
+------
+Streamlit UI for IndicSentix — Indic Sentiment Analysis.
+
+Loads a fine-tuned IndicBERT model and runs single-sample inference.
+All prediction logic is wrapped in try/except so UI never shows a raw traceback.
+"""
+
 import re
 import os
+import logging
+
+import streamlit as st
+import torch
 from transformers import AutoTokenizer, AutoModelForSequenceClassification
+
+logger = logging.getLogger(__name__)
 
 st.set_page_config(
     page_title="IndicSentix - Indic Sentiment Analysis",
@@ -11,9 +24,14 @@ st.set_page_config(
 )
 
 # ── Constants ──────────────────────────────────────────────────────────────────
-MODEL_DIR  = "models/indicbert"
-LABEL_MAP  = {0: "Negative", 1: "Positive"}
-MAX_LENGTH = 64
+MODEL_DIR      = "models/indicbert"
+LABEL_MAP      = {0: "Negative", 1: "Positive"}
+MAX_LENGTH     = 64
+EXPECTED_LABELS = 2          # model must have exactly 2 output classes
+INPUT_WARN_LEN  = 1000       # characters — show truncation warning above this
+
+# Unicode control / invisible characters (RTL marks, zero-width spaces, etc.)
+_CONTROL_CHAR_RE = re.compile(r"[\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]")
 
 # ── CSS ────────────────────────────────────────────────────────────────────────
 st.markdown("""
@@ -144,46 +162,130 @@ hr { border-color: rgba(255,255,255,0.07); margin: 1.5rem 0; }
 </style>
 """, unsafe_allow_html=True)
 
+
+# ── Helpers ────────────────────────────────────────────────────────────────────
+
+def clean_text(text: str) -> str:
+    """Strip control chars and normalize whitespace."""
+    # Guard: remove invisible Unicode control characters first
+    text = _CONTROL_CHAR_RE.sub("", text)
+    return re.sub(r"\s+", " ", text).strip()
+
+
 # ── Model Loading ──────────────────────────────────────────────────────────────
+
 @st.cache_resource
 def load_model():
-    if not os.path.exists(MODEL_DIR):
+    """
+    Load tokenizer and model from MODEL_DIR.
+
+    Returns (None, None) on any failure so the caller can show a user-friendly error.
+    """
+    # Guard: directory must exist
+    if not os.path.isdir(MODEL_DIR):
+        logger.error("Model directory not found: %s", MODEL_DIR)
         return None, None
-    tokenizer = AutoTokenizer.from_pretrained(MODEL_DIR)
-    model = AutoModelForSequenceClassification.from_pretrained(MODEL_DIR)
-    model.eval()
-    model.to(torch.device("cpu"))
-    return tokenizer, model
+
+    # Guard: config.json must be present — incomplete saves produce cryptic errors
+    if not os.path.isfile(os.path.join(MODEL_DIR, "config.json")):
+        logger.error("config.json missing in %s — model save may be incomplete.", MODEL_DIR)
+        return None, None
+
+    try:
+        tokenizer = AutoTokenizer.from_pretrained(MODEL_DIR)
+        model     = AutoModelForSequenceClassification.from_pretrained(MODEL_DIR)
+        model.eval()
+        model.to(torch.device("cpu"))
+
+        # Guard: model must have exactly 2 output labels for binary sentiment
+        if model.config.num_labels != EXPECTED_LABELS:
+            logger.error(
+                "Model has %d labels — expected %d.",
+                model.config.num_labels, EXPECTED_LABELS,
+            )
+            return None, None
+
+        return tokenizer, model
+
+    except Exception as exc:
+        # Catch any HuggingFace / PyTorch load failure (corrupt weights, missing files, etc.)
+        logger.error("Failed to load model from '%s': %s", MODEL_DIR, exc)
+        return None, None
+
 
 tokenizer, model = load_model()
 
 if model is None:
     st.error(
-        f"Model not found at `{MODEL_DIR}/`. "
-        "Run `python src/train_indicbert.py` first to train and save the model."
+        f"**Model could not be loaded from `{MODEL_DIR}/`.**\n\n"
+        "Possible reasons:\n"
+        "- Directory does not exist → run `python src/train_indicbert.py` first.\n"
+        "- `config.json` is missing → the previous training save may be incomplete.\n"
+        "- Weight files are corrupt → delete the directory and retrain."
     )
     st.stop()
 
 device = next(model.parameters()).device
 
-# ── Helpers ────────────────────────────────────────────────────────────────────
-def clean_text(text: str) -> str:
-    return re.sub(r"\s+", " ", text).strip()
 
 def predict(text: str):
-    inputs = tokenizer(
-        text,
-        return_tensors="pt",
-        padding="max_length",
-        truncation=True,
-        max_length=MAX_LENGTH,
-    )
-    inputs = {k: v.to(device) for k, v in inputs.items()}
-    with torch.no_grad():
-        outputs = model(**inputs)
-    probs   = torch.softmax(outputs.logits, dim=-1)[0].cpu().tolist()
-    pred_id = int(torch.argmax(outputs.logits, dim=-1).item())
-    return LABEL_MAP[pred_id], probs
+    """
+    Run sentiment inference on `text`.
+
+    Parameters
+    ----------
+    text : str
+        Cleaned input text.
+
+    Returns
+    -------
+    (label, probs) : (str, list[float]) or (None, None) on error
+        label — "Positive" or "Negative"
+        probs — [neg_prob, pos_prob]
+    """
+    # Guard: empty text should not reach the model
+    if not text:
+        return None, None
+
+    try:
+        inputs = tokenizer(
+            text,
+            return_tensors="pt",
+            padding="max_length",
+            truncation=True,
+            max_length=MAX_LENGTH,
+        )
+
+        # Guard: move all tensors to the model's device
+        inputs = {k: v.to(device) for k, v in inputs.items()}
+
+        with torch.no_grad():
+            outputs = model(**inputs)
+
+        logits = outputs.logits
+
+        # Guard: logits must be shape [1, 2] for binary classification
+        if logits.shape != torch.Size([1, EXPECTED_LABELS]):
+            logger.error(
+                "Unexpected logits shape: %s — expected [1, %d].",
+                logits.shape, EXPECTED_LABELS,
+            )
+            return None, None
+
+        probs   = torch.softmax(logits, dim=-1)[0].cpu().tolist()
+        pred_id = int(torch.argmax(logits, dim=-1).item())
+
+        # Guard: pred_id must be a valid key in LABEL_MAP
+        if pred_id not in LABEL_MAP:
+            logger.error("pred_id %d not in LABEL_MAP %s.", pred_id, LABEL_MAP)
+            return None, None
+
+        return LABEL_MAP[pred_id], probs
+
+    except Exception as exc:
+        logger.error("predict() failed: %s", exc)
+        return None, None
+
 
 # ── Demo Examples ──────────────────────────────────────────────────────────────
 # Format: (label, expected, text)
@@ -348,8 +450,8 @@ selected_demo = st.selectbox(
     label_visibility="collapsed",
 )
 
-# Resolve demo text
-demo_text    = ""
+# Resolve demo text and expected outcome
+demo_text     = ""
 demo_expected = None
 if selected_demo != "None (type your own)":
     for label, expected, text in examples_for_lang:
@@ -358,7 +460,7 @@ if selected_demo != "None (type your own)":
             demo_expected = expected
             break
 
-# Show expected label hint for demo
+# Show expected label hint
 if demo_expected:
     if demo_expected == "Positive":
         st.caption("Expected: Positive sentiment")
@@ -383,74 +485,104 @@ analyze_btn = st.button("Analyze Sentiment", use_container_width=True)
 
 # ── Prediction ─────────────────────────────────────────────────────────────────
 if analyze_btn:
-    if not user_text.strip():
+    # Guard: empty or whitespace-only input
+    if not user_text or not user_text.strip():
         st.warning("Please enter some text before analyzing.")
     else:
         cleaned = clean_text(user_text)
 
-        with st.spinner("Running inference..."):
-            raw_label, probs = predict(cleaned)
-            neg_prob, pos_prob = probs[0], probs[1]
+        # Guard: warn user if input is very long (will be truncated by tokenizer)
+        if len(user_text) > INPUT_WARN_LEN:
+            st.info(
+                f"Input is {len(user_text):,} characters — only the first ~{MAX_LENGTH} tokens "
+                "will be used (truncated by the tokenizer)."
+            )
 
-        # Neutral detection
-        NEUTRAL_THRESHOLD = 0.15
-        gap = abs(pos_prob - neg_prob)
-        if gap < NEUTRAL_THRESHOLD:
-            label      = "Neutral"
-            card_cls   = "result-neutral"
-            desc       = f"The model is uncertain between Positive ({pos_prob:.1%}) and Negative ({neg_prob:.1%})."
-        elif pos_prob > neg_prob:
-            label    = "Positive"
-            card_cls = "result-positive"
-            desc     = f"Positive with {pos_prob:.1%} confidence."
+        # Guard: clean_text may return empty string if input was all control chars
+        if not cleaned:
+            st.warning("Input contained only whitespace or invisible characters — please enter readable text.")
         else:
-            label    = "Negative"
-            card_cls = "result-negative"
-            desc     = f"Negative with {neg_prob:.1%} confidence."
+            with st.spinner("Running inference..."):
+                raw_label, probs = predict(cleaned)
 
-        # Result card
-        st.markdown(
-            f'<div class="result-box {card_cls}">'
-            f'<p class="result-label">{label}</p>'
-            f'<p class="result-desc">{desc}</p>'
-            f'</div>',
-            unsafe_allow_html=True,
-        )
-
-        # Probability bars
-        st.markdown("**Probability breakdown**")
-        st.markdown(
-            f"""
-            <div class="prob-row">
-                <span class="prob-name">Positive</span>
-                <div class="prob-track">
-                    <div class="prob-fill-pos" style="width:{pos_prob*100:.1f}%"></div>
-                </div>
-                <span class="prob-val">{pos_prob:.1%}</span>
-            </div>
-            <div class="prob-row">
-                <span class="prob-name">Negative</span>
-                <div class="prob-track">
-                    <div class="prob-fill-neg" style="width:{neg_prob*100:.1f}%"></div>
-                </div>
-                <span class="prob-val">{neg_prob:.1%}</span>
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
-
-        # Show cleaned text in an expander (not cluttering the main view)
-        with st.expander("Cleaned input text"):
-            st.text(cleaned)
-
-        # Show expected vs predicted for demo examples
-        if demo_expected and demo_expected != "Uncertain":
-            st.divider()
-            matched = (label == demo_expected)
-            if matched:
-                st.success(f"Model prediction matches expected label: {demo_expected}")
-            else:
+            # Guard: predict() returns (None, None) on any internal error
+            if raw_label is None or probs is None:
                 st.error(
-                    f"Prediction: {label} | Expected: {demo_expected}  "
-                    f"— This is a known difficult case for the model."
+                    "Inference failed — an unexpected error occurred. "
+                    "Check the application logs for details."
                 )
+            else:
+                # Guard: probs must have exactly 2 elements
+                if len(probs) != EXPECTED_LABELS:
+                    st.error(
+                        f"Model returned {len(probs)} probability values — expected {EXPECTED_LABELS}. "
+                        "The model may be corrupt."
+                    )
+                else:
+                    neg_prob, pos_prob = probs[0], probs[1]
+
+                    # Neutral detection — gap below threshold means uncertain
+                    NEUTRAL_THRESHOLD = 0.15
+                    gap = abs(pos_prob - neg_prob)
+                    if gap < NEUTRAL_THRESHOLD:
+                        label    = "Neutral"
+                        card_cls = "result-neutral"
+                        desc     = (
+                            f"The model is uncertain between "
+                            f"Positive ({pos_prob:.1%}) and Negative ({neg_prob:.1%})."
+                        )
+                    elif pos_prob > neg_prob:
+                        label    = "Positive"
+                        card_cls = "result-positive"
+                        desc     = f"Positive with {pos_prob:.1%} confidence."
+                    else:
+                        label    = "Negative"
+                        card_cls = "result-negative"
+                        desc     = f"Negative with {neg_prob:.1%} confidence."
+
+                    # Result card
+                    st.markdown(
+                        f'<div class="result-box {card_cls}">'
+                        f'<p class="result-label">{label}</p>'
+                        f'<p class="result-desc">{desc}</p>'
+                        f'</div>',
+                        unsafe_allow_html=True,
+                    )
+
+                    # Probability bars
+                    st.markdown("**Probability breakdown**")
+                    st.markdown(
+                        f"""
+                        <div class="prob-row">
+                            <span class="prob-name">Positive</span>
+                            <div class="prob-track">
+                                <div class="prob-fill-pos" style="width:{pos_prob*100:.1f}%"></div>
+                            </div>
+                            <span class="prob-val">{pos_prob:.1%}</span>
+                        </div>
+                        <div class="prob-row">
+                            <span class="prob-name">Negative</span>
+                            <div class="prob-track">
+                                <div class="prob-fill-neg" style="width:{neg_prob*100:.1f}%"></div>
+                            </div>
+                            <span class="prob-val">{neg_prob:.1%}</span>
+                        </div>
+                        """,
+                        unsafe_allow_html=True,
+                    )
+
+                    # Cleaned text in expander (not cluttering main view)
+                    with st.expander("Cleaned input text"):
+                        st.text(cleaned)
+
+                    # Show expected vs predicted for demo examples
+                    if demo_expected and demo_expected != "Uncertain":
+                        st.divider()
+                        matched = (label == demo_expected)
+                        if matched:
+                            st.success(f"Model prediction matches expected label: {demo_expected}")
+                        else:
+                            st.error(
+                                f"Prediction: {label} | Expected: {demo_expected}  "
+                                f"— This is a known difficult case for the model."
+                            )
