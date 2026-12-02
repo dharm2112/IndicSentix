@@ -10,10 +10,17 @@ All prediction logic is wrapped in try/except so UI never shows a raw traceback.
 import re
 import os
 import logging
+import sys
+from pathlib import Path
 
 import streamlit as st
 import torch
 from transformers import AutoTokenizer, AutoModelForSequenceClassification
+
+# Add the repository root so src imports work when Streamlit launches app/app.py
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
 
 from src.preprocessing import is_romanized
 
@@ -26,7 +33,7 @@ st.set_page_config(
 )
 
 # ── Constants ──────────────────────────────────────────────────────────────────
-MODEL_DIR      = "models/indicbert"
+MODEL_DIR      = str(PROJECT_ROOT / "models" / "indicbert")
 LABEL_MAP      = {0: "Negative", 1: "Positive"}
 MAX_LENGTH     = 64
 EXPECTED_LABELS = 2          # model must have exactly 2 output classes
@@ -268,7 +275,7 @@ if model is None:
     )
     st.stop()
 
-device = next(model.parameters()).device
+device = next(model.parameters()).device if model is not None else torch.device("cpu")
 
 
 def predict(text: str):
