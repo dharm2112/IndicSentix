@@ -15,6 +15,8 @@ import streamlit as st
 import torch
 from transformers import AutoTokenizer, AutoModelForSequenceClassification
 
+from src.preprocessing import is_romanized
+
 logger = logging.getLogger(__name__)
 
 st.set_page_config(
@@ -170,6 +172,47 @@ def clean_text(text: str) -> str:
     # Guard: remove invisible Unicode control characters first
     text = _CONTROL_CHAR_RE.sub("", text)
     return re.sub(r"\s+", " ", text).strip()
+
+# Language codes for Google Transliteration API
+LANG_CODES = {
+    "Hindi": "hi", "Bengali": "bn", "Tamil": "ta", "Telugu": "te",
+    "Gujarati": "gu", "Marathi": "mr", "Kannada": "kn", "Malayalam": "ml",
+    "Punjabi": "pa", "Urdu": "ur", "Odia": "or", "Assamese": "as"
+}
+
+def auto_transliterate(text: str, lang_name: str) -> tuple[str, bool]:
+    """Transliterate text to native script if it's romanized."""
+    if not is_romanized(text):
+        return text, False
+    
+    # Extract the base language name even if it's within "Code-Mixed (...)"
+    match = re.search(r'\b(Hindi|Bengali|Tamil|Telugu|Gujarati|Marathi|Kannada|Malayalam|Punjabi|Urdu|Odia|Assamese)\b', lang_name)
+    base_lang = match.group(1) if match else lang_name
+    
+    lang_code = LANG_CODES.get(base_lang)
+    
+    if not lang_code:
+        return text, False
+        
+    try:
+        from google.transliteration import transliterate_word
+        
+        def _replace(match):
+            word = match.group(0)
+            try:
+                res = transliterate_word(word, lang_code=lang_code)
+                return res[0] if res else word
+            except Exception:
+                return word
+                
+        transliterated = re.sub(r'[a-zA-Z]+', _replace, text)
+        return transliterated, True
+    except ImportError:
+        logger.warning("google-transliteration-api not installed.")
+        return text, False
+    except Exception as e:
+        logger.error("Transliteration failed: %s", e)
+        return text, False
 
 
 # ── Model Loading ──────────────────────────────────────────────────────────────
@@ -391,6 +434,12 @@ DEMO_EXAMPLES = {
         ("Negative — clear",                 "Negative",
          "এই সামগ্ৰীটো অতি নিম্নমানৰ। মাত্ৰ তিনিদিনতে নষ্ট হৈ গ'ল। গ্ৰাহক সেৱাই কোনো উত্তৰ নিদিলে।"),
     ],
+    "Code-Mixed (Gujarati)": [
+        ("Positive — code-mixed",            "Positive",
+         "Aa movie kharekhar amazing hati. Direction pan khub saras hatu. Sachu kahu to, evi masterpeice pahela kyarey nathi joi. Highly recommended!"),
+        ("Negative — code-mixed",            "Negative",
+         "Bhai aa product bilkul bakwaas chhe. Quality etli kharab chhe ke be divas ma tuti gayi. Customer service e pan koi jawab na apyo. Paise barbaad."),
+    ],
     "Code-Mixed (Hindi + English)": [
         ("Positive — code-mixed",            "Positive",
          "Yaar, yeh movie bohot amazing thi! Direction was top-notch aur acting ne dil jeet liya. "
@@ -502,8 +551,9 @@ if analyze_btn:
         if not cleaned:
             st.warning("Input contained only whitespace or invisible characters — please enter readable text.")
         else:
-            with st.spinner("Running inference..."):
-                raw_label, probs = predict(cleaned)
+            with st.spinner("Processing text..."):
+                processed_text, was_transliterated = auto_transliterate(cleaned, selected_lang)
+                raw_label, probs = predict(processed_text)
 
             # Guard: predict() returns (None, None) on any internal error
             if raw_label is None or probs is None:
@@ -574,6 +624,9 @@ if analyze_btn:
                     # Cleaned text in expander (not cluttering main view)
                     with st.expander("Cleaned input text"):
                         st.text(cleaned)
+                        
+                    if was_transliterated:
+                        st.info(f"**Auto-Transliterated to Native Script:**\n\n{processed_text}")
 
                     # Show expected vs predicted for demo examples
                     if demo_expected and demo_expected != "Uncertain":
